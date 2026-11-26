@@ -1,0 +1,1263 @@
+-- ============================================================
+-- wminh (Full - Camera Aim Head + Silent Aim Head - Fixed Damage)
+-- ============================================================
+
+if _G.RENX_FARM_UNLOAD then
+	pcall(_G.RENX_FARM_UNLOAD)
+end
+
+local WindUI = loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
+
+local Players             = game:GetService("Players")
+local RunService          = game:GetService("RunService")
+local UserInputService    = game:GetService("UserInputService")
+local TweenService        = game:GetService("TweenService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local ReplicatedStorage   = game:GetService("ReplicatedStorage")
+local VirtualUser         = game:GetService("VirtualUser")
+local Workspace           = game:GetService("Workspace")
+local LocalPlayer         = Players.LocalPlayer
+
+local TOGGLE_IMAGE_ID = "103359290383824"
+
+local CurrentLang = "VN"
+pcall(function()
+	if _G.RENX_FARM_LANG == "EN" or _G.RENX_FARM_LANG == "VN" then
+		CurrentLang = _G.RENX_FARM_LANG
+	end
+end)
+
+local Dict = {
+	EN = {
+		TabESP = "NPC ESP", TabFarm = "NPC Farm", TabMisc = "Misc", TabSettings = "Settings",
+		Visual = "NPC Visual", BoxESP = "Box ESP", Skeleton = "Skeleton", NameTag = "Name Tag",
+		HealthBar = "Health Bar", SnapLine = "Snap Line", MaxDist = "Max NPC ESP Distance (studs)",
+		FarmTitle = "Cam + Silent Aim Head & Auto Shoot", AimNPC = "Cam + Silent Aim Head (Any Valid NPC, 0.5s/target)",
+		AutoShoot = "Auto Shoot (Hold LMB on Target)",
+		WallCheck = "Wall Check", SkipAimed = "Skip Already Aimed NPCs", ResetAim = "Reset NPC Aim Session",
+		HoldMouseTitle = "Mouse Hold", HoldLeftMouse = "Hold Left Mouse", HoldRightMouse = "Hold Right Mouse",
+		FixMoveBtn = "Fix Stuck / Restore Movement",
+		AutoLootE = "Auto Pickup (E)", AutoLootEDesc = "Presses E continuously (skips prompts containing 'dance')",
+		BlockDanceJoin = "Block Dance Join", BlockDanceJoinDesc = "Blocks dance join prompts & dance unequip without breaking gun damage",
+		AutoKey2 = "Auto Press Key 2", AutoKey2Desc = "Presses key 2 every 2s if no tool is held",
+		AntiAFK = "Anti AFK", AntiAFKDesc = "Prevents Roblox from kicking you for being idle",
+		LangSettings = "Language Settings", CurrentLangLabel = "Current Language: ",
+		SwitchToVN = "Chuyển sang Tiếng Việt", SwitchToEN = "Switch to English",
+		Unload = "Unload Script", NotiTitle = "wminh"
+	},
+	VN = {
+		TabESP = "ESP NPC", TabFarm = "Farm NPC", TabMisc = "Khác", TabSettings = "Cài Đặt",
+		Visual = "Hiển Thị NPC", BoxESP = "Khung ESP (Box)", Skeleton = "Bộ Xương (Skeleton)",
+		NameTag = "Tên NPC", HealthBar = "Thanh Máu", SnapLine = "Đường Kẻ (Snap Line)",
+		MaxDist = "Khoảng cách ESP NPC tối đa (studs)",
+		FarmTitle = "Lia Cam + Silent Aim Đầu NPC & Tự Động Bắn", AimNPC = "Lia Cam + Silent Aim Đầu (Có NPC đâu Aim đó, 0.5s)",
+		AutoShoot = "Auto Shoot (Giữ chuột trái khi có mục tiêu)",
+		WallCheck = "Kiểm tra Tường (Wall Check)", SkipAimed = "Bỏ qua NPC đã aim rồi",
+		ResetAim = "Reset phiên Aim NPC",
+		HoldMouseTitle = "Giữ Chuột", HoldLeftMouse = "Giữ Chuột Trái", HoldRightMouse = "Giữ Chuột Phải",
+		FixMoveBtn = "Sửa Kẹt / Khôi Phục Di Chuyển",
+		AutoLootE = "Auto Pickup (E)", AutoLootEDesc = "Tự động nhấn E liên tục (bỏ qua prompt có chữ 'dance')",
+		BlockDanceJoin = "Chặn Join Dance", BlockDanceJoinDesc = "Chặn prompt/join dance & giữ tool (không gây mất dame súng)",
+		AutoKey2 = "Tự Nhấn Phím 2", AutoKey2Desc = "Nhấn phím 2 mỗi 2s nếu không cầm vật phẩm",
+		AntiAFK = "Chống AFK", AntiAFKDesc = "Ngăn Roblox kick bạn khi treo máy",
+		LangSettings = "Cài Đặt Ngôn Ngữ", CurrentLangLabel = "Ngôn ngữ hiện tại: ",
+		SwitchToVN = "Chuyển sang Tiếng Việt", SwitchToEN = "Switch to English",
+		Unload = "Tắt Script (Unload)", NotiTitle = "wminh"
+	}
+}
+
+local function L(key)
+	return (Dict[CurrentLang] and Dict[CurrentLang][key]) or Dict.EN[key] or key
+end
+
+local function notify(title, content)
+	pcall(function()
+		WindUI:Notify({ Title = title, Content = content, Duration = 3 })
+	end)
+end
+
+local isMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+local PERMANENT_MOVE_FIX = true
+local cachedControls = nil
+local firingState = false
+local autoShootHeld = false
+local holdLeftEnabled = false
+local holdRightEnabled = false
+local heldState = { [0] = false, [1] = false }
+local heldCoords = { [0] = nil, [1] = nil }
+local lastHoldPulse = { [0] = 0, [1] = 0 }
+local connections = {}
+
+local function trackConn(conn)
+	if conn then
+		table.insert(connections, conn)
+	end
+	return conn
+end
+
+local function getPlayerControls()
+	if cachedControls then return cachedControls end
+	local ok, controls = pcall(function()
+		local ps = LocalPlayer:FindFirstChild("PlayerScripts")
+		local pm = ps and ps:FindFirstChild("PlayerModule")
+		if pm and pm:IsA("ModuleScript") then
+			local m = require(pm)
+			if m and type(m.GetControls) == "function" then
+				return m:GetControls()
+			end
+		end
+		return nil
+	end)
+	if ok and controls then
+		cachedControls = controls
+	end
+	return cachedControls
+end
+
+local function restoreMoveControls()
+	if not PERMANENT_MOVE_FIX then return end
+	pcall(function()
+		local char = LocalPlayer.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if hum then
+			if hum.WalkSpeed <= 0 then hum.WalkSpeed = 16 end
+			if hum.UseJumpPower and hum.JumpPower <= 0 then hum.JumpPower = 50 end
+			if hum.PlatformStand then hum.PlatformStand = false end
+			if not hum.AutoRotate then hum.AutoRotate = true end
+		end
+	end)
+	pcall(function()
+		local c = getPlayerControls()
+		if c and type(c.Enable) == "function" then
+			c:Enable()
+		end
+	end)
+	if UserInputService.TouchEnabled then
+		pcall(function()
+			local tg = LocalPlayer:FindFirstChild("PlayerGui")
+				and LocalPlayer.PlayerGui:FindFirstChild("TouchGui")
+			if tg and tg:IsA("ScreenGui") then
+				tg.Enabled = true
+				local f = tg:FindFirstChild("TouchControlFrame")
+				if f then
+					f.Visible = true
+					for _, n in ipairs({ "ThumbstickFrame", "DynamicThumbstickFrame", "JumpButton" }) do
+						local c = f:FindFirstChild(n)
+						if c and c:IsA("GuiObject") then
+							c.Visible = true
+						end
+					end
+				end
+			end
+		end)
+	end
+end
+
+local function getActionCoords(button)
+	local cam = Workspace.CurrentCamera
+	if UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter and cam then
+		return cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5
+	end
+	if isMobile and cam then
+		if button == 1 then
+			return cam.ViewportSize.X * 0.78, cam.ViewportSize.Y * 0.35
+		end
+		return cam.ViewportSize.X * 0.65, cam.ViewportSize.Y * 0.25
+	end
+	local m = UserInputService:GetMouseLocation()
+	if m.X == 0 and m.Y == 0 and cam then
+		return cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5
+	end
+	return m.X, m.Y
+end
+
+local function sendMouseOnly(button, isDown, x, y)
+	pcall(function()
+		VirtualInputManager:SendMouseButtonEvent(x, y, button, isDown, game, 1)
+	end)
+end
+
+local function releaseSingleMouseButton(button)
+	local c = heldCoords[button]
+	local dx, dy = getActionCoords(button)
+	sendMouseOnly(button, false, c and c.x or dx, c and c.y or dy)
+	if button == 0 then
+		autoShootHeld = false
+		if not holdLeftEnabled then
+			firingState = false
+		end
+	end
+	heldCoords[button] = nil
+	heldState[button] = false
+	lastHoldPulse[button] = 0
+end
+
+local function setMouseButtonHold(button, shouldHold, isPulse)
+	if shouldHold then
+		local x, y = getActionCoords(button)
+		if not heldState[button] then
+			heldCoords[button] = { x = x, y = y }
+			sendMouseOnly(button, true, x, y)
+			if button == 0 then
+				firingState = true
+				pcall(function()
+					local char = LocalPlayer.Character
+					local tool = char and char:FindFirstChildOfClass("Tool")
+					if tool and tool.Enabled then
+						tool:Activate()
+					end
+				end)
+			end
+			heldState[button] = true
+			lastHoldPulse[button] = os.clock()
+		elseif isPulse then
+			local s = heldCoords[button] or { x = x, y = y }
+			heldCoords[button] = s
+			sendMouseOnly(button, true, s.x, s.y)
+			if button == 0 then
+				firingState = true
+			end
+			lastHoldPulse[button] = os.clock()
+		end
+	else
+		releaseSingleMouseButton(button)
+	end
+end
+
+local function releaseAllHeldMouseButtons()
+	releaseSingleMouseButton(0)
+	releaseSingleMouseButton(1)
+	firingState = false
+	autoShootHeld = false
+	restoreMoveControls()
+	task.delay(0.05, restoreMoveControls)
+end
+
+-- ================ DANCE BLOCK (SAFE - NO GLOBAL NAMECALL HOOK) ================
+local DANCE_BLOCK = {
+	enabled = false,
+	blockUnequip = true,
+	blockJoin = true,
+	clearDanceAttrs = true,
+}
+local DANCE_ATTRIBUTES = { "DanceStart", "DanceSpeed", "DanceGroup", "DanceMusicStart", "DanceId" }
+local danceHooked = false
+local danceWatchBound = false
+local targetDanceRemote = nil
+
+local function isLocalHumanoid(inst)
+	if not DANCE_BLOCK.enabled or not DANCE_BLOCK.blockUnequip then return false end
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	return hum ~= nil and inst == hum
+end
+
+local function ensureDanceHooks()
+	if danceHooked then return true end
+	if type(hookfunction) ~= "function" then
+		danceHooked = true
+		return false
+	end
+
+	pcall(function()
+		local tempHum = Instance.new("Humanoid")
+		local oldUnequip
+		oldUnequip = hookfunction(tempHum.UnequipTools, function(self, ...)
+			if DANCE_BLOCK.enabled and isLocalHumanoid(self) then
+				return nil
+			end
+			return oldUnequip(self, ...)
+		end)
+		tempHum:Destroy()
+	end)
+
+	task.spawn(function()
+		local remotes = ReplicatedStorage:FindFirstChild("Remotes") or ReplicatedStorage:WaitForChild("Remotes", 15)
+		local danceRemote = remotes and (remotes:FindFirstChild("Dance") or remotes:WaitForChild("Dance", 15))
+		if danceRemote and danceRemote:IsA("RemoteEvent") then
+			targetDanceRemote = danceRemote
+			pcall(function()
+				local oldFire
+				oldFire = hookfunction(danceRemote.FireServer, function(self, arg1, ...)
+					if DANCE_BLOCK.enabled and DANCE_BLOCK.blockJoin and self == targetDanceRemote and arg1 == "join" then
+						return nil
+					end
+					return oldFire(self, arg1, ...)
+				end)
+			end)
+		end
+	end)
+
+	danceHooked = true
+	return true
+end
+
+local function sanitizeJoinPrompt(inst)
+	if not DANCE_BLOCK.enabled or not DANCE_BLOCK.blockJoin then return end
+	if inst and inst:IsA("ProximityPrompt") and inst.Name == "DanceJoinPrompt" then
+		pcall(function() inst:RemoveTag("InteractPrompt") end)
+		inst.Enabled = false
+		inst.MaxActivationDistance = 0
+		pcall(function() inst:Destroy() end)
+	end
+end
+
+local function clearCharacterDanceAttrs(char)
+	if not DANCE_BLOCK.enabled or not DANCE_BLOCK.clearDanceAttrs or not char then return end
+	for _, attrName in ipairs(DANCE_ATTRIBUTES) do
+		if char:GetAttribute(attrName) ~= nil then
+			pcall(function() char:SetAttribute(attrName, nil) end)
+		end
+	end
+end
+
+local function bindCharacterDanceWatch(char)
+	if not char then return end
+	clearCharacterDanceAttrs(char)
+
+	for _, attrName in ipairs(DANCE_ATTRIBUTES) do
+		trackConn(char:GetAttributeChangedSignal(attrName):Connect(function()
+			if DANCE_BLOCK.enabled and DANCE_BLOCK.clearDanceAttrs and char:GetAttribute(attrName) ~= nil then
+				pcall(function() char:SetAttribute(attrName, nil) end)
+			end
+		end))
+	end
+end
+
+local function bindDanceWatch()
+	if danceWatchBound then return end
+	danceWatchBound = true
+
+	trackConn(Workspace.DescendantAdded:Connect(function(desc)
+		if DANCE_BLOCK.enabled and DANCE_BLOCK.blockJoin and desc:IsA("ProximityPrompt") and desc.Name == "DanceJoinPrompt" then
+			sanitizeJoinPrompt(desc)
+			task.defer(function() sanitizeJoinPrompt(desc) end)
+		end
+	end))
+
+	if LocalPlayer.Character then
+		bindCharacterDanceWatch(LocalPlayer.Character)
+	end
+	trackConn(LocalPlayer.CharacterAdded:Connect(bindCharacterDanceWatch))
+end
+
+local function enableDanceBlock()
+	DANCE_BLOCK.enabled = true
+	ensureDanceHooks()
+	bindDanceWatch()
+	for _, desc in ipairs(Workspace:GetDescendants()) do
+		sanitizeJoinPrompt(desc)
+	end
+	if LocalPlayer.Character then
+		clearCharacterDanceAttrs(LocalPlayer.Character)
+	end
+end
+
+local function disableDanceBlock()
+	DANCE_BLOCK.enabled = false
+end
+-- ================ END DANCE BLOCK ================
+
+local function promptHasBlockedText(prompt)
+	if not prompt then return true end
+	local texts = {
+		prompt.Name or "",
+		prompt.ObjectText or "",
+		prompt.ActionText or "",
+	}
+	local parent = prompt.Parent
+	if parent then
+		table.insert(texts, parent.Name or "")
+	end
+	for _, txt in ipairs(texts) do
+		if type(txt) == "string" and txt:lower():find("dance", 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local autoLootEEnabled = false
+local autoLootEThread = nil
+local function stopAutoLootE()
+	autoLootEEnabled = false
+	if autoLootEThread then pcall(function() task.cancel(autoLootEThread) end) end
+	autoLootEThread = nil
+	pcall(function() VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game) end)
+end
+local function startAutoLootE()
+	stopAutoLootE()
+	autoLootEEnabled = true
+	autoLootEThread = task.spawn(function()
+		while autoLootEEnabled do
+			local okBlocked, blocked = pcall(function()
+				local char = LocalPlayer.Character
+				local root = char and char:FindFirstChild("HumanoidRootPart")
+				if not root then return false end
+				for _, obj in ipairs(Workspace:GetDescendants()) do
+					if obj:IsA("ProximityPrompt") and obj.Enabled and not promptHasBlockedText(obj) then
+						local part = obj.Parent
+						if part and part:IsA("BasePart") then
+							if (part.Position - root.Position).Magnitude <= (obj.MaxActivationDistance or 10) then
+								return true
+							end
+						end
+					end
+				end
+				return false
+			end)
+			if not (okBlocked and blocked) then
+				pcall(function() VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.E, false, game) end)
+				task.wait(0.015)
+				pcall(function() VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game) end)
+			end
+			task.wait(0.08)
+		end
+	end)
+end
+
+local autoKey2Enabled = false
+local autoKey2Thread = nil
+local function stopAutoKey2()
+	autoKey2Enabled = false
+	if autoKey2Thread then pcall(function() task.cancel(autoKey2Thread) end) end
+	autoKey2Thread = nil
+end
+local function startAutoKey2()
+	stopAutoKey2()
+	autoKey2Enabled = true
+	autoKey2Thread = task.spawn(function()
+		while autoKey2Enabled do
+			local char = LocalPlayer.Character
+			local heldTool = char and char:FindFirstChildOfClass("Tool")
+			if not heldTool then
+				pcall(function() VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Two, false, game) end)
+				task.wait(0.05)
+				pcall(function() VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Two, false, game) end)
+			end
+			task.wait(2)
+		end
+	end)
+end
+
+local antiAfkEnabled = false
+local antiAfkConn = nil
+local function stopAntiAFK()
+	antiAfkEnabled = false
+	if antiAfkConn then
+		pcall(function() antiAfkConn:Disconnect() end)
+		antiAfkConn = nil
+	end
+end
+local function startAntiAFK()
+	stopAntiAFK()
+	antiAfkEnabled = true
+	antiAfkConn = LocalPlayer.Idled:Connect(function()
+		if not antiAfkEnabled then return end
+		pcall(function()
+			VirtualUser:CaptureController()
+			VirtualUser:ClickButton2(Vector2.new())
+		end)
+	end)
+end
+
+local Settings = {
+	Box = true, Skeleton = true, Name = true, Health = true, Snap = false,
+	BoxColor = Color3.fromRGB(0, 255, 136),
+	NameColor = Color3.fromRGB(255, 255, 255),
+	BoxThick = 1, BoneThick = 2.5,
+	MaxDist = 2000,
+
+	AimNPC = false,
+	AutoShoot = false,
+	SkipAimed = true,
+	WallCheck = false,
+	NPCStayDuration = 0.5,
+	CamLerp = 0.95,
+}
+
+local TargetNPCHoodNames = {}
+for i = 1, 20 do TargetNPCHoodNames["Hood" .. i] = true end
+for _, n in ipairs({ "NPC", "Enemy", "Mob", "Dummy", "Zombie", "Bandit" }) do
+	TargetNPCHoodNames[n] = true
+end
+
+local function isTargetNPCName(name)
+	if type(name) ~= "string" then return false end
+	if TargetNPCHoodNames[name] then return true end
+	local low = name:lower()
+	return low:find("npc", 1, true) ~= nil
+		or low:find("enemy", 1, true) ~= nil
+		or low:find("mob", 1, true) ~= nil
+		or low:find("zombie", 1, true) ~= nil
+		or low:find("bandit", 1, true) ~= nil
+		or low:find("dummy", 1, true) ~= nil
+end
+
+local BonePairs = {
+	{ "Head", "UpperTorso" }, { "UpperTorso", "LowerTorso" },
+	{ "UpperTorso", "LeftUpperArm" }, { "LeftUpperArm", "LeftLowerArm" }, { "LeftLowerArm", "LeftHand" },
+	{ "UpperTorso", "RightUpperArm" }, { "RightUpperArm", "RightLowerArm" }, { "RightLowerArm", "RightHand" },
+	{ "LowerTorso", "LeftUpperLeg" }, { "LeftUpperLeg", "LeftLowerLeg" }, { "LeftLowerLeg", "LeftFoot" },
+	{ "LowerTorso", "RightUpperLeg" }, { "RightUpperLeg", "RightLowerLeg" }, { "RightLowerLeg", "RightFoot" },
+}
+
+local DrawingAvailable = (typeof(Drawing) == "table" or typeof(Drawing) == "userdata") and Drawing.new ~= nil
+local npcDrawings = {}
+
+local function getDraw(model, id, tName, props)
+	if not npcDrawings[model] then npcDrawings[model] = {} end
+	if not npcDrawings[model][id] then
+		local o = Drawing.new(tName)
+		for k, v in pairs(props) do o[k] = v end
+		npcDrawings[model][id] = o
+	end
+	return npcDrawings[model][id]
+end
+
+local function clearDraw(model)
+	if npcDrawings[model] then
+		for _, o in pairs(npcDrawings[model]) do
+			pcall(function() o.Visible = false end)
+		end
+	end
+end
+
+local function removeDraw(model)
+	if npcDrawings[model] then
+		for _, o in pairs(npcDrawings[model]) do
+			pcall(function() o:Remove() end)
+		end
+		npcDrawings[model] = nil
+	end
+end
+
+local Camera = Workspace.CurrentCamera
+
+local function getBoundingBox(char)
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	if not hrp then return nil end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local cf, on = Camera:WorldToViewportPoint(hrp.Position)
+	if not on then return nil end
+	local top = Camera:WorldToViewportPoint(hrp.Position + Vector3.new(0, 3.2, 0))
+	local bot = Camera:WorldToViewportPoint(hrp.Position - Vector3.new(0, 3.2, 0))
+	local h = math.abs(top.Y - bot.Y)
+	local w = h * 0.45
+	return {
+		x = cf.X - w / 2, y = top.Y, w = w, h = h,
+		cx = cf.X, cy = cf.Y,
+		hp = hum and (hum.Health / math.max(hum.MaxHealth, 1)) or 1,
+		dist = cf.Z
+	}
+end
+
+local function renderBox(model, box, color)
+	if not Settings.Box then return end
+	local q = box.w * 0.18
+	local lines = {
+		{ Vector2.new(box.x, box.y), Vector2.new(box.x + q, box.y) },
+		{ Vector2.new(box.x + box.w, box.y), Vector2.new(box.x + box.w - q, box.y) },
+		{ Vector2.new(box.x, box.y), Vector2.new(box.x, box.y + q) },
+		{ Vector2.new(box.x + box.w, box.y), Vector2.new(box.x + box.w, box.y + q) },
+		{ Vector2.new(box.x, box.y + box.h), Vector2.new(box.x + q, box.y + box.h) },
+		{ Vector2.new(box.x + box.w, box.y + box.h), Vector2.new(box.x + box.w - q, box.y + box.h) },
+		{ Vector2.new(box.x, box.y + box.h), Vector2.new(box.x, box.y + box.h - q) },
+		{ Vector2.new(box.x + box.w, box.y + box.h), Vector2.new(box.x + box.w, box.y + box.h - q) },
+	}
+	for i, l in ipairs(lines) do
+		local o = getDraw(model, "bx" .. i, "Line", { Visible = false, Thickness = Settings.BoxThick })
+		o.From, o.To, o.Color, o.Thickness, o.Visible = l[1], l[2], color, Settings.BoxThick, true
+	end
+end
+
+local function renderSkeleton(model, char, color)
+	if not Settings.Skeleton then return end
+	local i = 0
+	local head = char:FindFirstChild("Head")
+	local up = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
+	if head and up then
+		for _, pair in ipairs(BonePairs) do
+			local a, b = char:FindFirstChild(pair[1]), char:FindFirstChild(pair[2])
+			if a and b then
+				i += 1
+				local pa = Camera:WorldToViewportPoint(a.Position)
+				local pb = Camera:WorldToViewportPoint(b.Position)
+				local o = getDraw(model, "bn" .. i, "Line", { Visible = false, Thickness = Settings.BoneThick })
+				o.From, o.To = Vector2.new(pa.X, pa.Y), Vector2.new(pb.X, pb.Y)
+				o.Color, o.Thickness, o.Transparency, o.Visible = color, Settings.BoneThick, 0.9, true
+			end
+		end
+	end
+end
+
+local function renderHealth(model, box)
+	if not Settings.Health then return end
+	local x = box.x - 6
+	local c = box.hp > 0.6 and Color3.fromRGB(0, 255, 68)
+		or box.hp > 0.3 and Color3.fromRGB(255, 170, 0)
+		or Color3.fromRGB(255, 34, 68)
+	local bg = getDraw(model, "hbg", "Line", { Color = Color3.fromRGB(15, 15, 15), Thickness = 4 })
+	bg.From, bg.To, bg.Visible = Vector2.new(x, box.y), Vector2.new(x, box.y + box.h), true
+	local fg = getDraw(model, "hfg", "Line", { Thickness = 3 })
+	fg.Color = c
+	fg.From, fg.To, fg.Visible = Vector2.new(x, box.y + box.h * (1 - box.hp)), Vector2.new(x, box.y + box.h), true
+end
+
+local function renderName(model, box, name)
+	if not Settings.Name then return end
+	local o = getDraw(model, "nm", "Text", {
+		Size = 13, Center = true, Outline = true, OutlineColor = Color3.fromRGB(0, 0, 0),
+		Font = Drawing.Fonts.Monospace, Color = Settings.NameColor
+	})
+	o.Text, o.Position, o.Visible = name, Vector2.new(box.cx, box.y - 16), true
+end
+
+local function renderSnap(model, box, color)
+	if not Settings.Snap then return end
+	local vp = Camera.ViewportSize
+	local o = getDraw(model, "sn", "Line", { Thickness = 1 })
+	o.From, o.To, o.Color, o.Thickness, o.Visible =
+		Vector2.new(vp.X / 2, vp.Y), Vector2.new(box.cx, box.cy), color, 1, true
+end
+
+local npcCache = {}
+local lastCacheRefresh = 0
+local aimedNPCModels = {}
+local currentNPCModel, currentNPCAimPart, currentNPCAimStart = nil, nil, 0
+
+local function resetNPCSession()
+	table.clear(aimedNPCModels)
+	currentNPCModel, currentNPCAimPart, currentNPCAimStart = nil, nil, 0
+end
+
+local function retireNPCModel(model)
+	if model then aimedNPCModels[model] = true end
+	if currentNPCModel == model then
+		currentNPCModel, currentNPCAimPart, currentNPCAimStart = nil, nil, 0
+	end
+end
+
+local function refreshNPCCache(force)
+	local nowTick = tick()
+	if not force and (nowTick - lastCacheRefresh < 0.75) and #npcCache > 0 then
+		return
+	end
+	lastCacheRefresh = nowTick
+	table.clear(npcCache)
+
+	local folders = {
+		Workspace:FindFirstChild("NPCs"),
+		Workspace:FindFirstChild("Enemies"),
+		Workspace:FindFirstChild("Mobs"),
+		Workspace:FindFirstChild("Characters"),
+	}
+	local found = false
+	for _, f in ipairs(folders) do
+		if f then
+			for _, ch in ipairs(f:GetChildren()) do
+				if ch:IsA("Model") and isTargetNPCName(ch.Name) then
+					table.insert(npcCache, ch)
+					found = true
+				end
+			end
+		end
+	end
+	if not found then
+		for _, obj in ipairs(Workspace:GetDescendants()) do
+			if obj:IsA("Model") and isTargetNPCName(obj.Name) then
+				table.insert(npcCache, obj)
+			end
+		end
+	end
+end
+
+local function getAimPartFromModel(model)
+	if not model or not model.Parent then return nil end
+	local head = model:FindFirstChild("Head")
+	if head and head:IsA("BasePart") then return head end
+	local up = model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso")
+	if up and up:IsA("BasePart") then return up end
+	local hrp = model:FindFirstChild("HumanoidRootPart")
+	if hrp and hrp:IsA("BasePart") then return hrp end
+	return nil
+end
+
+local function wallCheck(part, char)
+	if not Settings.WallCheck then return true end
+	local filter = { LocalPlayer.Character }
+	if char then table.insert(filter, char) end
+	local rp = RaycastParams.new()
+	rp.FilterType = Enum.RaycastFilterType.Exclude
+	rp.FilterDescendantsInstances = filter
+	local origin = Camera.CFrame.Position
+	return Workspace:Raycast(origin, part.Position - origin, rp) == nil
+end
+
+local function isNPCModelValid(model)
+	if not model or not model.Parent or not model:IsDescendantOf(Workspace) then
+		return false, nil
+	end
+	local hum = model:FindFirstChildOfClass("Humanoid")
+	if hum and hum.Health <= 0 then
+		return false, nil
+	end
+	local aimPart = getAimPartFromModel(model)
+	if not aimPart then
+		return false, nil
+	end
+	local _, onScreen = Camera:WorldToViewportPoint(aimPart.Position)
+	if not onScreen then
+		return false, nil
+	end
+	if not wallCheck(aimPart, model) then
+		return false, nil
+	end
+	return true, aimPart
+end
+
+local function getAnyValidNPCTarget()
+	if not Settings.AimNPC then
+		if currentNPCModel then retireNPCModel(currentNPCModel) end
+		return nil
+	end
+	refreshNPCCache(false)
+
+	local vp = Camera.ViewportSize
+	local center = Vector2.new(vp.X / 2, vp.Y / 2)
+	local localRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+	local now = os.clock()
+
+	for old in pairs(aimedNPCModels) do
+		if not old or not old.Parent or not old:IsDescendantOf(Workspace) then
+			aimedNPCModels[old] = nil
+		end
+	end
+
+	if currentNPCModel then
+		local still, part = isNPCModelValid(currentNPCModel)
+		local elapsed = now - currentNPCAimStart
+		if still and (not Settings.SkipAimed or not aimedNPCModels[currentNPCModel])
+			and elapsed < (Settings.NPCStayDuration or 0.5) then
+			currentNPCAimPart = part
+			return currentNPCAimPart
+		else
+			retireNPCModel(currentNPCModel)
+		end
+	end
+
+	local unAimed, allVisible = {}, {}
+	for i = 1, #npcCache do
+		local obj = npcCache[i]
+		if obj and obj.Parent and obj:IsDescendantOf(Workspace) then
+			local ok, aimPart = isNPCModelValid(obj)
+			if ok and aimPart then
+				local root = obj:FindFirstChild("HumanoidRootPart") or aimPart
+				local sp = Camera:WorldToViewportPoint(aimPart.Position)
+				local sd = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+				local wd = localRoot and (root.Position - localRoot.Position).Magnitude or 0
+				local entry = { model = obj, part = aimPart, score = wd + sd * 0.03 }
+				table.insert(allVisible, entry)
+				if not aimedNPCModels[obj] then
+					table.insert(unAimed, entry)
+				end
+			end
+		end
+	end
+
+	if #unAimed == 0 and #allVisible > 0 then
+		table.clear(aimedNPCModels)
+		for _, e in ipairs(allVisible) do
+			table.insert(unAimed, e)
+		end
+	end
+
+	if #unAimed == 0 then
+		currentNPCModel, currentNPCAimPart, currentNPCAimStart = nil, nil, 0
+		return nil
+	end
+
+	table.sort(unAimed, function(a, b) return a.score < b.score end)
+	local t = unAimed[1]
+	currentNPCModel, currentNPCAimPart, currentNPCAimStart = t.model, t.part, now
+	return currentNPCAimPart
+end
+
+local function getPredictedAimPoint(targetPart)
+	if not targetPart or not targetPart.Parent then return nil end
+	local char = targetPart.Parent
+	local rootPart = char:FindFirstChild("HumanoidRootPart") or targetPart
+	local velocity = rootPart and rootPart.AssemblyLinearVelocity or Vector3.zero
+	local leadTime = math.clamp(velocity.Magnitude * 0.0025, 0.025, 0.065)
+	return targetPart.Position + (velocity * leadTime) + Vector3.new(0, 0.08, 0)
+end
+
+local function isFiringActive()
+	if firingState or holdLeftEnabled then
+		return true
+	end
+	local leftDown = false
+	pcall(function()
+		leftDown = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+	end)
+	return leftDown
+end
+
+-- Silent Aim hook duy nhất trên Camera (không xung đột với Dance Block)
+local silentHooked = false
+local silentOldNamecall = nil
+local function ensureSilentHook()
+	if silentHooked then return true end
+	if type(hookmetamethod) ~= "function" or type(getnamecallmethod) ~= "function" then
+		return false
+	end
+	local ok = pcall(function()
+		silentOldNamecall = hookmetamethod(Camera, "__namecall", function(self, ...)
+			local method = getnamecallmethod()
+			if (method == "ViewportPointToRay" or method == "ScreenPointToRay")
+				and self == Camera and Settings.AimNPC and isFiringActive() then
+				local okNPC, npcTarget = pcall(function()
+					return getAnyValidNPCTarget()
+				end)
+				if okNPC and npcTarget and npcTarget.Parent then
+					local aimPos = getPredictedAimPoint(npcTarget)
+					if aimPos then
+						local origin = Camera.CFrame.Position
+						local dir = aimPos - origin
+						if dir.Magnitude > 0.001 then
+							return Ray.new(origin, dir.Unit * 1000)
+						end
+					end
+				end
+			end
+			return silentOldNamecall(self, ...)
+		end)
+	end)
+	if ok then
+		silentHooked = true
+		return true
+	end
+	return false
+end
+
+local lastMoveRestore = 0
+local renderLoop
+renderLoop = trackConn(RunService.RenderStepped:Connect(function()
+	Camera = Workspace.CurrentCamera or Camera
+	local now = os.clock()
+
+	if holdLeftEnabled then
+		if not heldState[0] then
+			setMouseButtonHold(0, true, false)
+		elseif now - (lastHoldPulse[0] or 0) >= 0.35 then
+			setMouseButtonHold(0, true, true)
+		end
+	elseif heldState[0] and not autoShootHeld then
+		releaseSingleMouseButton(0)
+	end
+
+	if holdRightEnabled then
+		if not heldState[1] then
+			setMouseButtonHold(1, true, false)
+		elseif now - (lastHoldPulse[1] or 0) >= 0.35 then
+			setMouseButtonHold(1, true, true)
+		end
+	elseif heldState[1] then
+		releaseSingleMouseButton(1)
+	end
+
+	if Settings.AimNPC then
+		if not silentHooked then
+			pcall(ensureSilentHook)
+		end
+		local npcPart = getAnyValidNPCTarget()
+		if npcPart then
+			if Settings.AutoShoot and not holdLeftEnabled then
+				if not heldState[0] then
+					local x, y = getActionCoords(0)
+					sendMouseOnly(0, true, x, y)
+					firingState = true
+					autoShootHeld = true
+					heldState[0] = true
+					heldCoords[0] = { x = x, y = y }
+					lastHoldPulse[0] = now
+					pcall(function()
+						local char = LocalPlayer.Character
+						local tool = char and char:FindFirstChildOfClass("Tool")
+						if tool and tool.Enabled then
+							tool:Activate()
+						end
+					end)
+				elseif now - (lastHoldPulse[0] or 0) >= 0.35 then
+					local s = heldCoords[0]
+					if s then
+						sendMouseOnly(0, true, s.x, s.y)
+						lastHoldPulse[0] = now
+					end
+				end
+			elseif autoShootHeld and not holdLeftEnabled and heldState[0] then
+				releaseSingleMouseButton(0)
+			end
+
+			-- Lia camera thẳng qua đầu NPC như gốc khi đang bắn/aim
+			if isFiringActive() then
+				local precise = getPredictedAimPoint(npcPart)
+				if precise then
+					local targetCF = CFrame.new(Camera.CFrame.Position, precise)
+					Camera.CFrame = Camera.CFrame:Lerp(targetCF, Settings.CamLerp or 0.95)
+				end
+			end
+		elseif autoShootHeld and not holdLeftEnabled and heldState[0] then
+			releaseSingleMouseButton(0)
+		end
+	elseif autoShootHeld and not holdLeftEnabled and heldState[0] then
+		releaseSingleMouseButton(0)
+	end
+
+	if DrawingAvailable then
+		refreshNPCCache(false)
+		local activeModels = {}
+		for _, model in ipairs(npcCache) do
+			activeModels[model] = true
+			clearDraw(model)
+			if model.Parent and model:IsDescendantOf(Workspace) then
+				local hum = model:FindFirstChildOfClass("Humanoid")
+				if hum and hum.Health > 0 then
+					local box = getBoundingBox(model)
+					if box and box.dist <= Settings.MaxDist then
+						local col = (currentNPCModel == model)
+							and Color3.fromRGB(255, 100, 255)
+							or Color3.fromRGB(0, 255, 136)
+						renderBox(model, box, col)
+						renderSkeleton(model, model, col)
+						renderHealth(model, box)
+						renderName(model, box, model.Name)
+						renderSnap(model, box, col)
+					end
+				end
+			end
+		end
+		for cachedModel in pairs(npcDrawings) do
+			if not activeModels[cachedModel] or not cachedModel.Parent then
+				removeDraw(cachedModel)
+			end
+		end
+	end
+
+	if PERMANENT_MOVE_FIX and now - lastMoveRestore >= 0.45 then
+		lastMoveRestore = now
+		restoreMoveControls()
+	end
+end))
+
+local Window = WindUI:CreateWindow({
+	Title = "wminh",
+	Icon = "rbxassetid://" .. TOGGLE_IMAGE_ID,
+	Author = "wminh  |  Cam + Silent Aim Head",
+	Folder = "wminhNPCFarmConfig",
+	Size = UDim2.fromOffset(560, 460),
+	Theme = "Dark",
+	ToggleKey = Enum.KeyCode.RightShift,
+	Resizable = true,
+	Transparent = true,
+})
+
+local uiVisible = true
+local function setHubVisible(state)
+	uiVisible = state and true or false
+	pcall(function()
+		if Window.Toggle then
+			Window:Toggle(uiVisible)
+		elseif Window.SetVisible then
+			Window:SetVisible(uiVisible)
+		end
+	end)
+end
+
+local toggleGui = Instance.new("ScreenGui")
+toggleGui.Name = "wminhNPCFarmBallGui"
+toggleGui.ResetOnSpawn = false
+toggleGui.DisplayOrder = 1000000
+toggleGui.IgnoreGuiInset = true
+toggleGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local floatingBall = Instance.new("Frame")
+floatingBall.Size = UDim2.new(0, 48, 0, 48)
+floatingBall.Position = UDim2.new(0, 25, 0.4, 0)
+floatingBall.BackgroundTransparency = 1
+floatingBall.Parent = toggleGui
+
+local shadow = Instance.new("ImageLabel")
+shadow.BackgroundTransparency = 1
+shadow.Image = "rbxassetid://6014261993"
+shadow.ImageColor3 = Color3.new(0, 0, 0)
+shadow.ImageTransparency = 0.45
+shadow.ScaleType = Enum.ScaleType.Slice
+shadow.SliceCenter = Rect.new(49, 49, 450, 450)
+shadow.AnchorPoint = Vector2.new(0.5, 0.5)
+shadow.Position = UDim2.new(0.5, 0, 0.5, 3)
+shadow.Size = UDim2.new(1, 20, 1, 20)
+shadow.Parent = floatingBall
+
+local ballButton = Instance.new("ImageButton")
+ballButton.Size = UDim2.new(0, 42, 0, 42)
+ballButton.Position = UDim2.new(0.5, -21, 0.5, -21)
+ballButton.BackgroundColor3 = Color3.fromRGB(20, 14, 32)
+ballButton.BackgroundTransparency = 0.1
+ballButton.Image = "rbxassetid://" .. TOGGLE_IMAGE_ID
+ballButton.ScaleType = Enum.ScaleType.Crop
+ballButton.AutoButtonColor = false
+ballButton.BorderSizePixel = 0
+ballButton.Parent = floatingBall
+
+local ballCorner = Instance.new("UICorner")
+ballCorner.CornerRadius = UDim.new(0, 8)
+ballCorner.Parent = ballButton
+
+local ballStroke = Instance.new("UIStroke")
+ballStroke.Color = Color3.fromRGB(255, 255, 255)
+ballStroke.Thickness = 1.5
+ballStroke.Transparency = 0.1
+ballStroke.Parent = ballButton
+
+local ballDot = Instance.new("Frame")
+ballDot.Size = UDim2.new(0, 10, 0, 10)
+ballDot.Position = UDim2.new(1, -8, 0, -2)
+ballDot.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+ballDot.BorderSizePixel = 0
+ballDot.Parent = ballButton
+
+local dotCorner = Instance.new("UICorner")
+dotCorner.CornerRadius = UDim.new(0, 3)
+dotCorner.Parent = ballDot
+
+local function refreshBallIndicator()
+	local active = Settings.Box or Settings.Skeleton or Settings.Name or Settings.Health or Settings.Snap
+		or Settings.AimNPC or Settings.AutoShoot or holdLeftEnabled or holdRightEnabled or autoLootEEnabled
+		or autoKey2Enabled or antiAfkEnabled or DANCE_BLOCK.enabled
+	local c = (active or uiVisible) and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(90, 90, 110)
+	TweenService:Create(ballDot, TweenInfo.new(0.12), { BackgroundColor3 = c }):Play()
+end
+refreshBallIndicator()
+
+local draggingBall, movedBall, dragStartPos, startBallPos, activeBallInput = false, false, nil, nil, nil
+trackConn(ballButton.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		draggingBall, movedBall = true, false
+		dragStartPos, startBallPos, activeBallInput = input.Position, floatingBall.Position, input
+	end
+end))
+trackConn(UserInputService.InputChanged:Connect(function(input)
+	if not draggingBall then return end
+	if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+		local d = input.Position - dragStartPos
+		if not movedBall and d.Magnitude > 6 then movedBall = true end
+		if movedBall then
+			floatingBall.Position = UDim2.new(
+				startBallPos.X.Scale, startBallPos.X.Offset + d.X,
+				startBallPos.Y.Scale, startBallPos.Y.Offset + d.Y
+			)
+		end
+	end
+end))
+trackConn(UserInputService.InputEnded:Connect(function(input)
+	if not draggingBall then return end
+	if input == activeBallInput or (activeBallInput and input.UserInputType == activeBallInput.UserInputType) then
+		draggingBall = false
+		if not movedBall then
+			setHubVisible(not uiVisible)
+			refreshBallIndicator()
+		end
+	end
+end))
+
+trackConn(UserInputService.InputBegan:Connect(function(input, gp)
+	if gp then return end
+	if input.KeyCode == Enum.KeyCode.RightShift then
+		uiVisible = not uiVisible
+		refreshBallIndicator()
+	end
+end))
+
+trackConn(UserInputService.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		firingState = true
+	end
+end))
+trackConn(UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 and not holdLeftEnabled and not autoShootHeld then
+		firingState = false
+	end
+end))
+
+local function settingCallback(key)
+	return function(val)
+		Settings[key] = val
+		if key == "AimNPC" then
+			resetNPCSession()
+			if val then
+				pcall(ensureSilentHook)
+				refreshNPCCache(true)
+			elseif autoShootHeld and not holdLeftEnabled and heldState[0] then
+				releaseSingleMouseButton(0)
+			end
+		elseif key == "AutoShoot" and not val then
+			if autoShootHeld and not holdLeftEnabled and heldState[0] then
+				releaseSingleMouseButton(0)
+			end
+		end
+		refreshBallIndicator()
+	end
+end
+
+local espTab = Window:Tab({ Title = L("TabESP"), Icon = "eye" })
+espTab:Section({ Title = L("Visual") })
+espTab:Toggle({ Title = L("BoxESP"), Value = Settings.Box, Callback = settingCallback("Box") })
+espTab:Toggle({ Title = L("Skeleton"), Value = Settings.Skeleton, Callback = settingCallback("Skeleton") })
+espTab:Toggle({ Title = L("NameTag"), Value = Settings.Name, Callback = settingCallback("Name") })
+espTab:Toggle({ Title = L("HealthBar"), Value = Settings.Health, Callback = settingCallback("Health") })
+espTab:Toggle({ Title = L("SnapLine"), Value = Settings.Snap, Callback = settingCallback("Snap") })
+espTab:Slider({
+	Title = L("MaxDist"), Step = 50,
+	Value = { Min = 100, Max = 5000, Default = Settings.MaxDist },
+	Callback = function(v) Settings.MaxDist = v end
+})
+
+local farmTab = Window:Tab({ Title = L("TabFarm"), Icon = "crosshair" })
+farmTab:Section({ Title = L("FarmTitle") })
+farmTab:Toggle({ Title = L("AimNPC"), Value = Settings.AimNPC, Callback = settingCallback("AimNPC") })
+farmTab:Toggle({ Title = L("AutoShoot"), Value = Settings.AutoShoot, Callback = settingCallback("AutoShoot") })
+farmTab:Toggle({ Title = L("SkipAimed"), Value = Settings.SkipAimed, Callback = settingCallback("SkipAimed") })
+farmTab:Toggle({ Title = L("WallCheck"), Value = Settings.WallCheck, Callback = settingCallback("WallCheck") })
+farmTab:Button({
+	Title = L("ResetAim"),
+	Callback = function()
+		resetNPCSession()
+		refreshNPCCache(true)
+		notify(L("NotiTitle"), L("ResetAim"))
+	end
+})
+
+local miscTab = Window:Tab({ Title = L("TabMisc"), Icon = "sliders" })
+miscTab:Section({ Title = L("HoldMouseTitle") })
+miscTab:Toggle({
+	Title = L("HoldLeftMouse"), Value = false,
+	Callback = function(v)
+		holdLeftEnabled = v
+		if v then setMouseButtonHold(0, true, false)
+		else releaseSingleMouseButton(0) end
+		refreshBallIndicator()
+	end
+})
+miscTab:Toggle({
+	Title = L("HoldRightMouse"), Value = false,
+	Callback = function(v)
+		holdRightEnabled = v
+		if v then setMouseButtonHold(1, true, false)
+		else releaseSingleMouseButton(1) end
+		refreshBallIndicator()
+	end
+})
+miscTab:Button({
+	Title = L("FixMoveBtn"),
+	Callback = function()
+		local char = LocalPlayer.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		restoreMoveControls()
+		if hum and hum.Health > 0 then hum.WalkSpeed = 16 end
+		notify(L("NotiTitle"), L("FixMoveBtn"))
+	end
+})
+miscTab:Toggle({
+	Title = L("AutoLootE"), Desc = L("AutoLootEDesc"), Value = false,
+	Callback = function(v)
+		if v then startAutoLootE() else stopAutoLootE() end
+		refreshBallIndicator()
+	end
+})
+miscTab:Toggle({
+	Title = L("BlockDanceJoin"), Desc = L("BlockDanceJoinDesc"), Value = false,
+	Callback = function(v)
+		if v then enableDanceBlock() else disableDanceBlock() end
+		refreshBallIndicator()
+	end
+})
+miscTab:Toggle({
+	Title = L("AutoKey2"), Desc = L("AutoKey2Desc"), Value = false,
+	Callback = function(v)
+		if v then startAutoKey2() else stopAutoKey2() end
+		refreshBallIndicator()
+	end
+})
+miscTab:Section({ Title = "Anti AFK" })
+miscTab:Toggle({
+	Title = L("AntiAFK"), Desc = L("AntiAFKDesc"), Value = false,
+	Callback = function(v)
+		if v then startAntiAFK() else stopAntiAFK() end
+		refreshBallIndicator()
+	end
+})
+
+local settingsTab = Window:Tab({ Title = L("TabSettings"), Icon = "settings" })
+settingsTab:Section({ Title = L("LangSettings") })
+local langName = (CurrentLang == "VN") and "Tiếng Việt" or "English"
+settingsTab:Paragraph({
+	Title = L("CurrentLangLabel") .. langName,
+	Desc = "(Lựa chọn được lưu khi chạy lại script)"
+})
+settingsTab:Button({
+	Title = (CurrentLang == "VN") and L("SwitchToEN") or L("SwitchToVN"),
+	Callback = function()
+		CurrentLang = (CurrentLang == "EN") and "VN" or "EN"
+		_G.RENX_FARM_LANG = CurrentLang
+		pcall(function()
+			if _G.RENX_FARM_UNLOAD then _G.RENX_FARM_UNLOAD() end
+		end)
+	end
+})
+
+local function unloadScript()
+	PERMANENT_MOVE_FIX = false
+	stopAutoLootE()
+	stopAutoKey2()
+	stopAntiAFK()
+	disableDanceBlock()
+	holdLeftEnabled = false
+	holdRightEnabled = false
+	Settings.AimNPC = false
+	Settings.AutoShoot = false
+	firingState = false
+	autoShootHeld = false
+	resetNPCSession()
+	releaseAllHeldMouseButtons()
+	restoreMoveControls()
+
+	if renderLoop then
+		pcall(function() renderLoop:Disconnect() end)
+	end
+	for _, conn in ipairs(connections) do
+		pcall(function() conn:Disconnect() end)
+	end
+	table.clear(connections)
+
+	for m in pairs(npcDrawings) do
+		removeDraw(m)
+	end
+	if toggleGui then
+		pcall(function() toggleGui:Destroy() end)
+	end
+	pcall(function()
+		if Window and Window.Destroy then Window:Destroy() end
+	end)
+	_G.RENX_FARM_UNLOAD = nil
+end
+_G.RENX_FARM_UNLOAD = unloadScript
+settingsTab:Button({ Title = L("Unload"), Callback = unloadScript })
+
+task.defer(function()
+	pcall(function()
+		if Window and Window.SelectTab then Window:SelectTab(farmTab) end
+	end)
+end)
+
+print("[wminh] Loaded - Cam + Silent Aim Head (Any Valid NPC) + Fixed Damage")
